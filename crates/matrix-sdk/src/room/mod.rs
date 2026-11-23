@@ -5101,7 +5101,7 @@ mod tests {
     };
     use wiremock::{
         Mock, MockServer, ResponseTemplate,
-        matchers::{header, method, path, path_regex, query_param},
+        matchers::{header, method, path_regex, query_param},
     };
 
     use crate::{
