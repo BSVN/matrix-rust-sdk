@@ -2335,6 +2335,37 @@ impl Client {
         Ok(())
     }
 
+    /// Delete the given devices (sessions) of this account.
+    ///
+    /// Like `deactivate_account`, this only works with password-based
+    /// authentication (`m.login.password`). It sends the initial
+    /// unauthenticated request to retrieve a User-Interactive Authentication
+    /// session, then completes it with the given password.
+    pub async fn delete_devices(
+        &self,
+        device_ids: Vec<String>,
+        password: String,
+    ) -> Result<(), ClientError> {
+        let device_ids: Vec<matrix_sdk::ruma::OwnedDeviceId> =
+            device_ids.into_iter().map(Into::into).collect();
+
+        let Err(error) = self.inner.delete_devices(&device_ids, None).await else {
+            return Ok(());
+        };
+
+        let Some(session) = error.as_uiaa_response().and_then(|info| info.session.clone()) else {
+            return Err(error.into());
+        };
+
+        let user_id = self.inner.user_id().context("No user ID found")?;
+        let mut password = Password::new(user_id.to_owned().into(), password);
+        password.session = Some(session);
+
+        self.inner.delete_devices(&device_ids, Some(uiaa::AuthData::Password(password))).await?;
+
+        Ok(())
+    }
+
     /// Checks if a room alias is not in use yet.
     ///
     /// Returns:
