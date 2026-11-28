@@ -46,6 +46,7 @@ use ruma::{
             MediaSource as RumaMediaSource, avatar::ImageInfo as RumaAvatarImageInfo,
             history_visibility::HistoryVisibility as RumaHistoryVisibility,
             join_rules::JoinRule as RumaJoinRule, message::RoomMessageEventContentWithoutRelation,
+            retention::RoomRetentionEventContent,
         },
     },
 };
@@ -81,11 +82,12 @@ use crate::{
 };
 
 mod delayed_events;
+mod image_packs;
 mod message_like_events;
 mod power_levels;
 pub mod room_info;
 #[cfg(feature = "unstable-msc4354")]
-mod sticky_events;
+pub mod sticky_events;
 
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum Membership {
@@ -434,6 +436,29 @@ impl Room {
                         error!("Failed to compute new RoomInfo: {e}");
                     }
                 }
+            }
+        })))
+    }
+
+    /// Subscribe to changes of the effective message retention policy of this
+    /// room ([MSC1763](https://github.com/matrix-org/matrix-spec-proposals/pull/1763)).
+    ///
+    /// The listener is first called with the current effective retention
+    /// policy, then whenever it changes, either because the cached homeserver
+    /// retention configuration was updated or because the room's
+    /// `m.room.retention` state event changed.
+    ///
+    /// This never makes a request to the homeserver. The policy is `None` while
+    /// the homeserver's retention configuration was never fetched.
+    pub fn subscribe_to_effective_retention(
+        &self,
+        listener: Box<dyn EffectiveRetentionListener>,
+    ) -> Arc<TaskHandle> {
+        let stream = self.inner.subscribe_to_effective_retention();
+        Arc::new(TaskHandle::new(get_runtime_handle().spawn(async move {
+            let mut stream = pin!(stream);
+            while let Some(retention) = stream.next().await {
+                listener.call(retention.map(Into::into));
             }
         })))
     }
@@ -859,7 +884,8 @@ impl Room {
     /// [`Timeline`] they belong to, e.g. marking a thread as read from its root
     /// and latest event ids. Note that this won't check whether sending the
     /// receipt is necessary or valid (i.e. it can move a receipt backwards);
-    /// prefer [`Timeline::send_single_receipt`] when a timeline is available.
+    /// prefer [`crate::Timeline::send_read_receipt`] when a timeline is
+    /// available.
     pub async fn send_single_receipt(
         &self,
         receipt_type: ReceiptType,
@@ -1728,6 +1754,27 @@ pub fn matrix_to_room_alias_permalink(
 #[matrix_sdk_ffi_macros::export(callback_interface)]
 pub trait RoomInfoListener: SyncOutsideWasm + SendOutsideWasm {
     fn call(&self, room_info: RoomInfo);
+}
+
+#[matrix_sdk_ffi_macros::export(callback_interface)]
+pub trait EffectiveRetentionListener: SyncOutsideWasm + SendOutsideWasm {
+    fn call(&self, retention: Option<RoomRetentionPolicy>);
+}
+
+/// A message retention policy
+/// ([MSC1763](https://github.com/matrix-org/matrix-spec-proposals/pull/1763)).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct RoomRetentionPolicy {
+    /// The minimum amount of time messages should be kept, if any.
+    pub min_lifetime: Option<Duration>,
+    /// The maximum amount of time messages should be kept, if any.
+    pub max_lifetime: Option<Duration>,
+}
+
+impl From<RoomRetentionEventContent> for RoomRetentionPolicy {
+    fn from(content: RoomRetentionEventContent) -> Self {
+        Self { min_lifetime: content.min_lifetime(), max_lifetime: content.max_lifetime() }
+    }
 }
 
 #[matrix_sdk_ffi_macros::export(callback_interface)]

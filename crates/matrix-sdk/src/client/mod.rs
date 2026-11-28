@@ -236,6 +236,12 @@ pub(crate) struct ClientLocks {
     /// explanation.
     pub(crate) mark_as_dm_lock: Mutex<()>,
 
+    /// Lock ensuring that only a single image pack may be enabled or disabled
+    /// globally at once. Look at the
+    /// [`Account::set_image_pack_enabled_globally()`] method for a more
+    /// detailed explanation.
+    pub(crate) image_pack_rooms_lock: Mutex<()>,
+
     /// Lock ensuring that only a single secret store is getting opened at the
     /// same time.
     ///
@@ -671,9 +677,12 @@ impl Client {
         &self.inner.base_client
     }
 
-    /// The underlying HTTP client.
-    pub fn http_client(&self) -> &reqwest::Client {
-        &self.inner.http_client.inner
+    /// The [`HttpClient`] used by this client, with its [`RequestConfig`]
+    /// retry and concurrency limits.
+    ///
+    /// Use [`HttpClient::raw()`] to get the underlying [`reqwest::Client`].
+    pub fn http_client(&self) -> &HttpClient {
+        &self.inner.http_client
     }
 
     pub(crate) fn locks(&self) -> &ClientLocks {
@@ -1912,6 +1921,10 @@ impl Client {
 
     /// Log out the current session using the proper authentication API.
     ///
+    /// Once the session is logged out, the background work of the
+    /// [`EventCache`] (automatic back-paginations, redecryption of UTDs, search
+    /// indexing…) is stopped, since it can't make any request anymore.
+    ///
     /// # Errors
     ///
     /// Returns an error if the session is not authenticated or if an error
@@ -1921,10 +1934,15 @@ impl Client {
         match auth_api {
             AuthApi::Matrix(matrix_auth) => {
                 matrix_auth.logout().await?;
-                Ok(())
             }
-            AuthApi::OAuth(oauth) => Ok(oauth.logout().await?),
+            AuthApi::OAuth(oauth) => oauth.logout().await?,
         }
+
+        if let Some(event_cache) = self.event_cache() {
+            event_cache.shut_down();
+        }
+
+        Ok(())
     }
 
     /// Get or upload a sync filter.
@@ -3194,7 +3212,6 @@ impl Client {
 
     /// Obtain a token to authenticate with a LiveKit SFU, by calling the
     /// homeserver's `/rtc/livekit/get_token` endpoint
-    /// ([MSC4195](https://github.com/matrix-org/matrix-spec-proposals/pull/4195)).
     ///
     /// # Arguments
     ///
@@ -3217,17 +3234,15 @@ impl Client {
         slot_id: String,
         member_id: String,
         server_name: Option<OwnedServerName>,
-    ) -> HttpResult<get_token::msc4195::Response> {
+    ) -> HttpResult<get_token::v1::Response> {
         let request =
-            assign!(get_token::msc4195::Request::new(url, room_id, slot_id, member_id), {
-                server_name
-            });
+            assign!(get_token::v1::Request::new(url, room_id, slot_id, member_id), { server_name });
         self.send(request).await
     }
 
     /// Hand the delayed leave event of a MatrixRTC session over to the
     /// homeserver, by calling its `/rtc/livekit/delegate_delayed_leave`
-    /// endpoint ([MSC4195](https://github.com/matrix-org/matrix-spec-proposals/pull/4195)).
+    /// endpoint.
     ///
     /// The homeserver then takes care of keeping the delayed event alive
     /// while the user is connected to the LiveKit SFU, and lets it be sent
@@ -3243,6 +3258,9 @@ impl Client {
     /// * `delay_id` - The ID of the delayed `m.rtc.member` leave event to
     ///   delegate.
     ///
+    /// The stable endpoint is used if the homeserver advertises the
+    /// `org.matrix.msc4195.stable` feature, the unstable one otherwise.
+    ///
     /// Homeservers that don't implement the endpoint respond with an
     /// `M_UNRECOGNIZED` error, which is returned as-is.
     pub async fn rtc_livekit_delegate_delayed_leave(
@@ -3252,10 +3270,9 @@ impl Client {
         slot_id: String,
         member_id: String,
         delay_id: String,
-    ) -> HttpResult<delegate_delayed_leave::msc4195::Response> {
-        let request = delegate_delayed_leave::msc4195::Request::new(
-            url, room_id, slot_id, member_id, delay_id,
-        );
+    ) -> HttpResult<delegate_delayed_leave::v1::Response> {
+        let request =
+            delegate_delayed_leave::v1::Request::new(url, room_id, slot_id, member_id, delay_id);
         self.send(request).await
     }
 
@@ -3377,7 +3394,8 @@ impl Client {
     /// Fetch the server's message retention policy configuration.
     ///
     /// Returns the server-level retention policy limits and any per-room
-    /// overrides defined by the server.
+    /// overrides defined by the server, or `None` if the homeserver doesn't
+    /// implement the endpoint.
     ///
     /// This always makes a request to the homeserver. On success, the
     /// response is stored in the client's cache and persisted in the state
@@ -3390,8 +3408,13 @@ impl Client {
     /// for more info.
     pub async fn fetch_retention_configuration(
         &self,
-    ) -> HttpResult<get_retention_configuration::msc1763::Response> {
-        let response = self.send(get_retention_configuration::msc1763::Request::default()).await?;
+    ) -> HttpResult<Option<get_retention_configuration::msc1763::Response>> {
+        let response =
+            match self.send(get_retention_configuration::msc1763::Request::default()).await {
+                Ok(response) => response,
+                Err(error) if error.is_endpoint_not_implemented() => return Ok(None),
+                Err(error) => return Err(error),
+            };
         let value = TtlValue::new(response.clone());
 
         if let Err(error) = self
@@ -3407,7 +3430,7 @@ impl Client {
 
         self.inner.caches.retention_configuration.set(Some(value));
 
-        Ok(response)
+        Ok(Some(response))
     }
 
     /// Get the server's message retention policy configuration, from the cache
@@ -3418,32 +3441,31 @@ impl Client {
     /// that request fails (e.g. because there is no connectivity) and a stale
     /// value is cached, the stale value is returned instead. The only
     /// exception is when the homeserver doesn't implement the endpoint, in
-    /// which case the error is always returned.
+    /// which case `None` is always returned.
     ///
     /// See
     /// [MSC1763](https://github.com/matrix-org/matrix-spec-proposals/pull/1763)
     /// for more info.
     pub async fn retention_configuration(
         &self,
-    ) -> HttpResult<get_retention_configuration::msc1763::Response> {
+    ) -> HttpResult<Option<get_retention_configuration::msc1763::Response>> {
         let cached = self.inner.caches.retention_configuration.get();
 
         if let Some(cached) = &cached
             && !cached.has_expired_after(RETENTION_CONFIGURATION_TTL)
         {
-            return Ok(cached.data().clone());
+            return Ok(Some(cached.data().clone()));
         }
 
         match self.fetch_retention_configuration().await {
             Ok(response) => Ok(response),
-            Err(error) if error.is_endpoint_not_implemented() => Err(error),
             Err(error) => match cached {
                 Some(cached) => {
                     warn!(
                         "failed to refresh the retention configuration, using the stale cached \
                          value: {error}"
                     );
-                    Ok(cached.into_data())
+                    Ok(Some(cached.into_data()))
                 }
                 None => Err(error),
             },
@@ -5028,6 +5050,68 @@ pub(crate) mod tests {
         let unstable_features = client.unstable_features().await.unwrap();
         assert!(unstable_features.contains(&FeatureFlag::from("org.matrix.e2e_cross_signing")));
         assert!(!unstable_features.contains(&FeatureFlag::from("you.shall.pass")));
+    }
+
+    #[async_test]
+    async fn test_rtc_livekit_endpoints_path_selection() {
+        use wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{method, path},
+        };
+
+        for (stable, prefix) in
+            [(false, "/_matrix/client/unstable/io.element.msc4195"), (true, "/_matrix/client/v1")]
+        {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().no_server_versions().build().await;
+
+            server
+                .mock_versions()
+                .with_feature("org.matrix.msc4195.stable", stable)
+                .ok()
+                .mock_once()
+                .mount()
+                .await;
+
+            Mock::given(method("POST"))
+                .and(path(format!("{prefix}/rtc/livekit/get_token")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "jwt": "the-jwt" })))
+                .expect(1)
+                .mount(server.server())
+                .await;
+
+            Mock::given(method("POST"))
+                .and(path(format!("{prefix}/rtc/livekit/delegate_delayed_leave")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+                .expect(1)
+                .mount(server.server())
+                .await;
+
+            let room_id = ruma::owned_room_id!("!1:example.org");
+
+            let response = client
+                .rtc_livekit_get_token(
+                    "wss://livekit.example.org".to_owned(),
+                    room_id.clone(),
+                    "m.call".to_owned(),
+                    "member-id".to_owned(),
+                    None,
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.jwt, "the-jwt");
+
+            client
+                .rtc_livekit_delegate_delayed_leave(
+                    "wss://livekit.example.org".to_owned(),
+                    room_id,
+                    "m.call".to_owned(),
+                    "member-id".to_owned(),
+                    "delay-id".to_owned(),
+                )
+                .await
+                .unwrap();
+        }
     }
 
     #[async_test]
@@ -6674,7 +6758,7 @@ pub(crate) mod tests {
 
         let response = client.fetch_retention_configuration().await;
         assert!(response.is_ok());
-        let response = response.unwrap();
+        let response = response.unwrap().unwrap();
         assert!(response.policies.is_empty());
         assert!(response.limits.max_lifetime.is_none());
         assert!(response.limits.min_lifetime.is_none());
@@ -6753,7 +6837,7 @@ pub(crate) mod tests {
             .expect("the retention configuration should have been loaded from the store");
         assert_eq!(cached.data().policies.len(), 1);
 
-        let config = client.retention_configuration().await.unwrap();
+        let config = client.retention_configuration().await.unwrap().unwrap();
         assert_eq!(config.policies.len(), 1);
     }
 
@@ -6799,11 +6883,12 @@ pub(crate) mod tests {
                 .mount_as_scoped()
                 .await;
 
-            let config = client.retention_configuration().await.unwrap();
+            let config = client.retention_configuration().await.unwrap().unwrap();
             assert_eq!(config.policies.len(), 1);
         }
 
-        // The homeserver doesn't implement the endpoint: the error is returned.
+        // The homeserver doesn't implement the endpoint: `None` is returned,
+        // even though a stale value is cached.
         {
             let _guard = server
                 .mock_get_retention_configuration()
@@ -6812,8 +6897,8 @@ pub(crate) mod tests {
                 .mount_as_scoped()
                 .await;
 
-            let error = client.retention_configuration().await.unwrap_err();
-            assert!(error.is_endpoint_not_implemented());
+            let config = client.retention_configuration().await.unwrap();
+            assert!(config.is_none());
         }
     }
 

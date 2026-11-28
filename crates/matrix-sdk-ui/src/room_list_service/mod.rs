@@ -103,6 +103,8 @@ const DEFAULT_REQUIRED_STATE: &[(StateEventType, &str)] = &[
     // Required for `Room::retention`/`Room::effective_retention` (MSC1763) to
     // see room-level retention overrides.
     (StateEventType::RoomRetention, ""),
+    // Required for the image packs of the current room and of its spaces.
+    (StateEventType::RoomImagePack, "*"),
 ];
 
 /// The default `required_state` constant value for sliding sync room
@@ -192,7 +194,7 @@ impl RoomListService {
 
                 builder = builder.with_thread_subscriptions_extension(
                     assign!(http::request::ThreadSubscriptions::default(), {
-                        enabled: Some(true),
+                        enabled: true,
                         limit: Some(ruma::uint!(10))
                     }),
                 );

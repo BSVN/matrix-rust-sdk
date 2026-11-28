@@ -752,6 +752,7 @@ impl Encryption {
         mut passphrase: String,
     ) -> Result<(), RoomKeyImportExportError> {
         let result = self.inner.export_room_keys(path.into(), &passphrase, |_| true).await;
+        // Wipe the passphrase from memory as soon as it is no longer needed.
         passphrase.zeroize();
         Ok(result?)
     }
@@ -769,7 +770,6 @@ impl Encryption {
             total_count: r.total_count as u64,
         })
     }
-
     /// Does a backup exist on the server?
     ///
     /// Because the homeserver doesn't notify us about changes to the backup
