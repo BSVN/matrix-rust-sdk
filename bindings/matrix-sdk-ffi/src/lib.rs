@@ -11,6 +11,7 @@ mod client;
 mod client_builder;
 mod content_scanner;
 mod device_info;
+mod other_user_sessions;
 mod encryption;
 mod error;
 mod event;
