@@ -1583,6 +1583,40 @@ impl Client {
         Ok(devices)
     }
 
+    /// Returns the identity state and the sessions of another user, with the
+    /// verification state of each session. Unverified sessions come first.
+    pub async fn other_user_sessions(
+        &self,
+        user_id: String,
+    ) -> Result<crate::other_user_sessions::OtherUserSessions, ClientError> {
+        use crate::other_user_sessions::{
+            device_state_from, identity_state_from, sort_unverified_first, OtherUserDevice,
+            OtherUserSessions,
+        };
+
+        let user_id = matrix_sdk::ruma::UserId::parse(user_id)?;
+        let encryption = self.inner.encryption();
+
+        // Ask the server for fresh keys, so the state is not stale.
+        let identity = encryption.request_user_identity(&user_id).await?;
+        let user_devices = encryption.get_user_devices(&user_id).await?;
+
+        let mut devices: Vec<OtherUserDevice> = user_devices
+            .devices()
+            .map(|device| OtherUserDevice {
+                device_id: device.device_id().to_string(),
+                display_name: device.display_name().map(ToOwned::to_owned),
+                verification_state: device_state_from(device.is_verified()),
+            })
+            .collect();
+        sort_unverified_first(&mut devices);
+
+        Ok(OtherUserSessions {
+            identity_state: identity_state_from(identity.map(|i| i.is_verified())),
+            devices,
+        })
+    }
+
     pub async fn create_room(&self, request: CreateRoomParameters) -> Result<String, ClientError> {
         let response = self.inner.create_room(request.try_into()?).await?;
         Ok(String::from(response.room_id()))
