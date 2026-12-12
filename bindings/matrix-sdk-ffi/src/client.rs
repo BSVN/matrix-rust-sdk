@@ -1654,6 +1654,18 @@ impl Client {
         Ok(event.map(|e| e.json().get().to_owned()))
     }
 
+    /// Get the content of the event of the given type out of the account data,
+    /// asking the server instead of the local store.
+    ///
+    /// Returns `None` if the server has no event of this type.
+    pub async fn fetch_account_data(
+        &self,
+        event_type: String,
+    ) -> Result<Option<String>, ClientError> {
+        let event = self.inner.account().fetch_account_data(event_type.into()).await?;
+        Ok(event.map(|e| e.json().get().to_owned()))
+    }
+
     /// Set the given account data content for the given event type.
     ///
     /// It should be supplied as a JSON string.
