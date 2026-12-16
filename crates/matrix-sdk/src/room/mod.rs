@@ -6092,60 +6092,60 @@ mod tests {
             .unwrap_err();
     }
 
-        #[async_test]
-        async fn test_event_id_for_timestamp() {
-            let server = MatrixMockServer::new().await;
-            let client = server.client_builder().build().await;
-            let room = server.sync_joined_room(&client, room_id!("!a:b.c")).await;
+    #[async_test]
+    async fn test_event_id_for_timestamp() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let room = server.sync_joined_room(&client, room_id!("!a:b.c")).await;
 
-            Mock::given(method("GET"))
-                .and(path_regex(
-                    r"^/_matrix/client/(v1|unstable/org\.matrix\.msc3030)/rooms/.*/timestamp_to_event$",
-                ))
-                .and(query_param("ts", "1000"))
-                .and(query_param("dir", "f"))
-                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                    "event_id": "$first:b.c",
-                    "origin_server_ts": 1500,
-                })))
-                .expect(1)
-                .mount(server.server())
-                .await;
+        Mock::given(method("GET"))
+            .and(path_regex(
+                r"^/_matrix/client/(v1|unstable/org\.matrix\.msc3030)/rooms/.*/timestamp_to_event$",
+            ))
+            .and(query_param("ts", "1000"))
+            .and(query_param("dir", "f"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "event_id": "$first:b.c",
+                "origin_server_ts": 1500,
+            })))
+            .expect(1)
+            .mount(server.server())
+            .await;
 
-            let (event_id, timestamp) = room
-                .event_id_for_timestamp(
-                    MilliSecondsSinceUnixEpoch(uint!(1000)),
-                    Direction::Forward,
-                    None,
-                )
-                .await
-                .unwrap();
-
-            assert_eq!(event_id, event_id!("$first:b.c"));
-            assert_eq!(timestamp, MilliSecondsSinceUnixEpoch(uint!(1500)));
-        }
-
-        #[async_test]
-        async fn test_event_id_for_timestamp_when_the_homeserver_does_not_support_it() {
-            let server = MatrixMockServer::new().await;
-            let client = server.client_builder().build().await;
-            let room = server.sync_joined_room(&client, room_id!("!a:b.c")).await;
-
-            Mock::given(method("GET"))
-                .and(path_regex(r"/timestamp_to_event$"))
-                .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({
-                    "errcode": "M_UNRECOGNIZED",
-                    "error": "Unrecognized request",
-                })))
-                .mount(server.server())
-                .await;
-
-            room.event_id_for_timestamp(
+        let (event_id, timestamp) = room
+            .event_id_for_timestamp(
                 MilliSecondsSinceUnixEpoch(uint!(1000)),
                 Direction::Forward,
                 None,
             )
             .await
-            .unwrap_err();
-        }
+            .unwrap();
+
+        assert_eq!(event_id, event_id!("$first:b.c"));
+        assert_eq!(timestamp, MilliSecondsSinceUnixEpoch(uint!(1500)));
+    }
+
+    #[async_test]
+    async fn test_event_id_for_timestamp_when_the_homeserver_does_not_support_it() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let room = server.sync_joined_room(&client, room_id!("!a:b.c")).await;
+
+        Mock::given(method("GET"))
+            .and(path_regex(r"/timestamp_to_event$"))
+            .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({
+                "errcode": "M_UNRECOGNIZED",
+                "error": "Unrecognized request",
+            })))
+            .mount(server.server())
+            .await;
+
+        room.event_id_for_timestamp(
+            MilliSecondsSinceUnixEpoch(uint!(1000)),
+            Direction::Forward,
+            None,
+        )
+        .await
+        .unwrap_err();
+    }
 }
