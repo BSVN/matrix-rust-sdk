@@ -419,7 +419,7 @@ impl EventCache {
                 ControlFlow::Continue(())
             }),
             batch_size: BATCH_SIZE,
-            max_batches: Some(max_batches.max(1)),
+            limit: BackPaginationLimit::NetworkOnly(max_batches.max(1)),
         };
 
         let handle = match queue.enqueue(request) {
@@ -432,8 +432,9 @@ impl EventCache {
 
         let status = match handle.join().await.reason {
             BackPaginationStopReason::ReachedTimelineStart => RoomBackfillStatus::ReachedStart,
-            BackPaginationStopReason::BatchLimitReached
-            | BackPaginationStopReason::StopConditionMet => RoomBackfillStatus::MoreToLoad,
+            BackPaginationStopReason::LimitReached | BackPaginationStopReason::StopConditionMet => {
+                RoomBackfillStatus::MoreToLoad
+            }
             BackPaginationStopReason::NoDataAvailable => RoomBackfillStatus::NoData,
             BackPaginationStopReason::Skipped => RoomBackfillStatus::Skipped,
             BackPaginationStopReason::Failed => RoomBackfillStatus::Failed,
