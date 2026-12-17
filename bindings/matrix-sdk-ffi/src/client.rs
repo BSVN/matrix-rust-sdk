@@ -71,6 +71,7 @@ use matrix_sdk::{
 use matrix_sdk::{
     EVENT_CACHE_STORE_DATABASE_NAME, MEDIA_STORE_DATABASE_NAME, STATE_STORE_DATABASE_NAME,
 };
+use matrix_sdk_base::crypto::DecryptionSettings;
 #[cfg(feature = "experimental-x509-identity-verification")]
 use matrix_sdk_base::crypto::x509::RawX509Signature;
 use matrix_sdk_common::{
@@ -1677,6 +1678,14 @@ impl Client {
         let raw_content = Raw::from_json_string(content)?;
         self.inner.account().set_account_data_raw(event_type.into(), raw_content).await?;
         Ok(())
+    }
+
+    /// Change the trust requirement used for decrypting events, while the
+    /// client is running.
+    ///
+    /// Events which were already refused are not decrypted again by this call.
+    pub fn set_decryption_settings(&self, decryption_settings: DecryptionSettings) {
+        self.inner.set_decryption_settings(decryption_settings);
     }
 
     pub async fn upload_media(
@@ -4840,6 +4849,39 @@ mod tests {
             controller_cache.upgrade().is_none(),
             "the event handlers should only hold a weak reference to the controller"
         );
+    }
+
+    #[tokio::test]
+    async fn test_set_decryption_settings_reaches_the_sdk_client() {
+        use matrix_sdk::{Client, config::RequestConfig};
+        use matrix_sdk_base::crypto::{DecryptionSettings, TrustRequirement};
+        use matrix_sdk_common::cross_process_lock::CrossProcessLockConfig;
+
+        let sdk_client = Client::builder()
+            .homeserver_url("https://example.com")
+            .request_config(RequestConfig::new().disable_retry())
+            .cross_process_store_config(CrossProcessLockConfig::SingleProcess)
+            .build()
+            .await
+            .unwrap();
+
+        let ffi_client = super::Client::new(sdk_client.clone(), None, None, None).await.unwrap();
+
+        ffi_client.set_decryption_settings(DecryptionSettings {
+            sender_device_trust_requirement: TrustRequirement::CrossSignedOrLegacy,
+        });
+        assert!(matches!(
+            sdk_client.decryption_settings().sender_device_trust_requirement,
+            TrustRequirement::CrossSignedOrLegacy
+        ));
+
+        ffi_client.set_decryption_settings(DecryptionSettings {
+            sender_device_trust_requirement: TrustRequirement::Untrusted,
+        });
+        assert!(matches!(
+            sdk_client.decryption_settings().sender_device_trust_requirement,
+            TrustRequirement::Untrusted
+        ));
     }
 
     #[cfg(feature = "sqlite")]
