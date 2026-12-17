@@ -4412,6 +4412,16 @@ impl Client {
         self.base_client().decryption_settings.get()
     }
 
+    /// Change the settings used for decrypting events while the client is
+    /// running.
+    ///
+    /// The new value is seen by every clone of this client. Events which were
+    /// already refused are not decrypted again by this call.
+    #[cfg(feature = "e2e-encryption")]
+    pub fn set_decryption_settings(&self, settings: DecryptionSettings) {
+        self.base_client().decryption_settings.set(settings);
+    }
+
     /// Returns the [`SearchIndex`] for this [`Client`].
     #[cfg(feature = "experimental-search")]
     pub fn search_index(&self) -> &SearchIndex {

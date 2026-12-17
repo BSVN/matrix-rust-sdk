@@ -1358,6 +1358,36 @@ pub(crate) mod tests {
     }
 
     #[async_test]
+    #[cfg(feature = "e2e-encryption")]
+    async fn test_set_decryption_settings_is_seen_by_a_clone() {
+        let homeserver = make_mock_homeserver().await;
+        let client = ClientBuilder::new()
+            .server_name_or_homeserver_url(homeserver.uri())
+            .build()
+            .await
+            .unwrap();
+        let clone = client.clone();
+
+        client.set_decryption_settings(DecryptionSettings {
+            sender_device_trust_requirement: TrustRequirement::CrossSignedOrLegacy,
+        });
+
+        assert_matches!(
+            clone.decryption_settings().sender_device_trust_requirement,
+            TrustRequirement::CrossSignedOrLegacy
+        );
+
+        client.set_decryption_settings(DecryptionSettings {
+            sender_device_trust_requirement: TrustRequirement::Untrusted,
+        });
+
+        assert_matches!(
+            clone.decryption_settings().sender_device_trust_requirement,
+            TrustRequirement::Untrusted
+        );
+    }
+
+    #[async_test]
     async fn test_cross_process_store_locks_holder_name() {
         {
             let homeserver = make_mock_homeserver().await;
