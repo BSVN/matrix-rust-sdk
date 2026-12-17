@@ -203,3 +203,8 @@ mod tests {
         assert_eq!(cancellable.await, None);
     }
 }
+
+#[cfg(feature = "e2e-encryption")]
+mod shared_decryption_settings;
+#[cfg(feature = "e2e-encryption")]
+pub use shared_decryption_settings::SharedDecryptionSettings;
