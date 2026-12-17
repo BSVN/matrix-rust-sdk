@@ -692,7 +692,7 @@ impl ClientBuilder {
             #[cfg(feature = "e2e-encryption")]
             {
                 client.room_key_recipient_strategy = self.room_key_recipient_strategy;
-                client.decryption_settings = self.decryption_settings;
+                client.decryption_settings.set(self.decryption_settings);
             }
 
             #[cfg(feature = "experimental-x509-identity-verification")]
@@ -1314,7 +1314,7 @@ pub(crate) mod tests {
 
         let client = builder.build().await.unwrap();
         assert_matches!(
-            client.base_client().decryption_settings.sender_device_trust_requirement,
+            client.base_client().decryption_settings.get().sender_device_trust_requirement,
             TrustRequirement::CrossSigned
         );
     }
@@ -1332,8 +1332,28 @@ pub(crate) mod tests {
 
         let client = builder.build().await.unwrap();
         assert_matches!(
-            client.base_client().decryption_settings.sender_device_trust_requirement,
+            client.base_client().decryption_settings.get().sender_device_trust_requirement,
             TrustRequirement::Untrusted
+        );
+    }
+
+    #[async_test]
+    #[cfg(feature = "e2e-encryption")]
+    async fn test_a_changed_trust_requirement_is_seen_by_the_client() {
+        let homeserver = make_mock_homeserver().await;
+        let client = ClientBuilder::new()
+            .server_name_or_homeserver_url(homeserver.uri())
+            .build()
+            .await
+            .unwrap();
+
+        client.base_client().decryption_settings.set(DecryptionSettings {
+            sender_device_trust_requirement: TrustRequirement::CrossSignedOrLegacy,
+        });
+
+        assert_matches!(
+            client.decryption_settings().sender_device_trust_requirement,
+            TrustRequirement::CrossSignedOrLegacy
         );
     }
 

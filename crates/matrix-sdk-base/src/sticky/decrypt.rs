@@ -29,7 +29,7 @@ use matrix_sdk_common::{
     deserialized_responses::TimelineEvent,
     executor::{AbortOnDrop, JoinHandleExt as _, spawn},
 };
-use matrix_sdk_crypto::{DecryptionSettings, OlmMachine, store::types::RoomKeyInfo};
+use matrix_sdk_crypto::{OlmMachine, store::types::RoomKeyInfo};
 use ruma::{OwnedRoomId, RoomId};
 use tokio::sync::RwLock;
 use tracing::{debug, trace, warn};
@@ -109,7 +109,7 @@ pub(crate) async fn retry_pending(
 pub(crate) fn spawn_redecryptor<S, E>(
     room_keys_stream: S,
     olm_machine: Arc<RwLock<Option<OlmMachine>>>,
-    decryption_settings: DecryptionSettings,
+    decryption_settings: crate::SharedDecryptionSettings,
     state_store: BaseStateStore,
 ) -> AbortOnDrop<()>
 where
@@ -123,7 +123,7 @@ where
 async fn run_redecryptor<S, E>(
     room_keys_stream: S,
     olm_machine: Arc<RwLock<Option<OlmMachine>>>,
-    decryption_settings: DecryptionSettings,
+    decryption_settings: crate::SharedDecryptionSettings,
     state_store: BaseStateStore,
 ) where
     S: Stream<Item = Result<Vec<RoomKeyInfo>, E>>,
@@ -168,7 +168,8 @@ async fn run_redecryptor<S, E>(
             }
 
             let olm_machine = olm_machine.read().await;
-            let e2ee = e2ee::E2EE::new(olm_machine.as_ref(), &decryption_settings, false);
+            let settings = decryption_settings.get();
+            let e2ee = e2ee::E2EE::new(olm_machine.as_ref(), &settings, false);
 
             retry_pending(sticky, &e2ee, session_ids.as_ref()).await;
         }

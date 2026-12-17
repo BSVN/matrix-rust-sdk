@@ -660,7 +660,7 @@ impl EventCacheInner {
             let machine = client.olm_machine().await;
             let machine = machine.as_ref()?;
 
-            match machine.decrypt_room_event(event, room_id, client.decryption_settings()).await {
+            match machine.decrypt_room_event(event, room_id, &client.decryption_settings()).await {
                 Ok(decrypted) => Some((decrypted, None)),
                 Err(e) => {
                     warn!(
