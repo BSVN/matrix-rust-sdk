@@ -141,7 +141,7 @@ pub struct BaseClient {
 
     /// The settings to use for decrypting events.
     #[cfg(feature = "e2e-encryption")]
-    pub decryption_settings: DecryptionSettings,
+    pub decryption_settings: crate::SharedDecryptionSettings,
 
     /// If the client should handle verification events received when syncing.
     #[cfg(feature = "e2e-encryption")]
@@ -233,9 +233,9 @@ impl BaseClient {
             #[cfg(feature = "e2e-encryption")]
             room_key_recipient_strategy: Default::default(),
             #[cfg(feature = "e2e-encryption")]
-            decryption_settings: DecryptionSettings {
+            decryption_settings: crate::SharedDecryptionSettings::new(DecryptionSettings {
                 sender_device_trust_requirement: TrustRequirement::Untrusted,
-            },
+            }),
             #[cfg(feature = "e2e-encryption")]
             handle_verification_events: true,
             #[cfg(all(feature = "e2e-encryption", feature = "unstable-msc4354"))]
@@ -702,7 +702,7 @@ impl BaseClient {
             processors::e2ee::to_device::from_sync_v2(
                 &response,
                 olm_machine.as_ref(),
-                &self.decryption_settings,
+                &self.decryption_settings.get(),
             )
             .await?;
 
@@ -748,9 +748,11 @@ impl BaseClient {
         let mut notifications = Default::default();
 
         #[cfg(feature = "e2e-encryption")]
+        let decryption_settings = self.decryption_settings.get();
+        #[cfg(feature = "e2e-encryption")]
         let e2ee_context = processors::e2ee::E2EE::new(
             olm_machine.as_ref(),
-            &self.decryption_settings,
+            &decryption_settings,
             self.handle_verification_events,
         );
 

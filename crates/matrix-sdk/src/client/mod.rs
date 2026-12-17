@@ -4408,8 +4408,8 @@ impl Client {
 
     /// The settings to use for decrypting events.
     #[cfg(feature = "e2e-encryption")]
-    pub fn decryption_settings(&self) -> &DecryptionSettings {
-        &self.base_client().decryption_settings
+    pub fn decryption_settings(&self) -> DecryptionSettings {
+        self.base_client().decryption_settings.get()
     }
 
     /// Returns the [`SearchIndex`] for this [`Client`].

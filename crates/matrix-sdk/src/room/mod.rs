@@ -1997,7 +1997,7 @@ impl Room {
             .try_decrypt_room_event(
                 event.cast_ref(),
                 self.inner.room_id(),
-                self.client.decryption_settings(),
+                &self.client.decryption_settings(),
             )
             .await?
         {
@@ -2040,7 +2040,7 @@ impl Room {
             .try_decrypt_room_event(
                 event.cast_ref(),
                 self.inner.room_id(),
-                self.client.decryption_settings(),
+                &self.client.decryption_settings(),
             )
             .await?
         {

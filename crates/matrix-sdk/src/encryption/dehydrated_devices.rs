@@ -804,7 +804,7 @@ impl DehydratedDevices {
         device_id: &OwnedDeviceId,
         rehydrated: &RehydratedDevice,
     ) -> Result<DrainOutcome, DehydratedDeviceError> {
-        let settings = self.client.decryption_settings();
+        let settings = &self.client.decryption_settings();
 
         let mut next_batch: Option<String> = None;
         let mut to_device_count: usize = 0;

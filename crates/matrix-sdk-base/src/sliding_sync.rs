@@ -70,7 +70,7 @@ impl BaseClient {
                 to_device,
                 e2ee,
                 olm_machine.as_ref(),
-                &self.decryption_settings,
+                &self.decryption_settings.get(),
             )
             .await?;
 
@@ -150,7 +150,7 @@ impl BaseClient {
                 #[cfg(feature = "e2e-encryption")]
                 processors::e2ee::E2EE::new(
                     self.olm_machine().await.as_ref(),
-                    &self.decryption_settings,
+                    &self.decryption_settings.get(),
                     self.handle_verification_events,
                 ),
                 processors::notification::Notification::new(
@@ -247,7 +247,7 @@ impl BaseClient {
                 #[cfg(feature = "e2e-encryption")]
                 &processors::e2ee::E2EE::new(
                     olm_machine.as_ref(),
-                    &self.decryption_settings,
+                    &self.decryption_settings.get(),
                     false,
                 ),
             )
